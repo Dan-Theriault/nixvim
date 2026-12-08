@@ -60,12 +60,12 @@
             inherit nvim;
             name = "Nixvim configuration";
           };
-          formatter = pkgs.nixfmt-rfc-style;
+          formatter = pkgs.nixfmt;
 
           pre-commit.settings = {
             src = nixpkgs.lib.cleanSource ./.;
             hooks = {
-              nixfmt-rfc-style.enable = true;
+              nixfmt.enable = true;
               shellcheck.enable = true;
               statix = {
                 enable = true;
