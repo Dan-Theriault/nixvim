@@ -10,12 +10,12 @@
         "h" = [ "clang-format" ];
         "cpp" = [ "clang-format" ];
         "hpp" = [ "clang-format" ];
+        "rust" = [ "rustfmt" ];
         # "lua" = [ "stylua" ];
         # "nix" = [ "nixfmt" ];
         # fallback for unconfigured filetypes
         "_" = [
           "trim_whitespace"
-          "treefmt"
         ];
       };
     };

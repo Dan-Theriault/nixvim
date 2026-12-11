@@ -12,7 +12,17 @@
 
     servers = {
       nil_ls.enable = true;
-      clangd.enable = true;
+      clangd = {
+        enable = true;
+        package = null;
+      };
+      rust_analyzer = {
+        enable = true;
+        package = null;
+        installCargo = false;
+        installRustc = false;
+        installRustfmt = false;
+      };
     };
 
     keymaps = {

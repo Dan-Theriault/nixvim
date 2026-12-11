@@ -10,11 +10,15 @@
       ];
       bash = [ "shellcheck" ];
       sh = [ "shellcheck" ];
-      fish = [ "shellcheck" ];
+      fish = [
+        "shellcheck"
+        "fish"
+      ];
       c = [ "clangtidy" ];
       h = [ "clangtidy" ];
       cpp = [ "clangtidy" ];
       hpp = [ "clangtidy" ];
+      rust = [ "clippy" ];
     };
 
     # Create autocommand which carries out the actual linting

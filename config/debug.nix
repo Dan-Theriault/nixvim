@@ -11,56 +11,93 @@ let
 
   # Pick the executable to debug with telescope (via telescope-ui-select).
   # `fd --no-ignore` so gitignored build directories are included.
-  pickProgram.__raw = ''
-    function()
-      local files = vim.fn.systemlist({
-        "${lib.getExe pkgs.fd}", "--type", "executable", "--no-ignore", "--exclude", ".git",
-      })
-      return coroutine.create(function(co)
-        vim.ui.select(files, { prompt = "Executable" }, function(choice)
-          coroutine.resume(co, choice and vim.fn.fnamemodify(choice, ":p") or require("dap").ABORT)
-        end)
-      end)
-    end
-  '';
+  # `excludes` are extra fd `--exclude` globs.
+  mkPickProgram =
+    excludes:
+    let
+      fdCmd = [
+        (lib.getExe pkgs.fd)
+        "--type"
+        "executable"
+        "--no-ignore"
+      ]
+      ++ lib.concatMap (e: [
+        "--exclude"
+        e
+      ]) ([ ".git" ] ++ excludes);
+    in
+    {
+      __raw = ''
+        function()
+          local files = vim.fn.systemlist(${lib.nixvim.toLuaObject fdCmd})
+          return coroutine.create(function(co)
+            vim.ui.select(files, { prompt = "Executable" }, function(choice)
+              coroutine.resume(co, choice and vim.fn.fnamemodify(choice, ":p") or require("dap").ABORT)
+            end)
+          end)
+        end
+      '';
+    };
 
-  gdbConfigurations = [
-    {
-      type = "gdb";
-      request = "launch";
-      name = "Launch";
-      program = pickProgram;
-      args.__raw = ''
-        function()
-          return vim.split(vim.fn.input("Arguments: "), " ", { trimempty = true })
-        end
-      '';
-      cwd = "\${workspaceFolder}";
-      # gdb's equivalent of `stopOnEntry`
-      stopAtBeginningOfMainSubprogram = false;
-    }
-    {
-      type = "gdb";
-      request = "attach";
-      name = "Attach to process";
-      program = pickProgram;
-      # pick_process uses vim.ui.select, so this is a telescope picker.
-      pid.__raw = ''
-        function()
-          return require("dap.utils").pick_process()
-        end
-      '';
-      cwd = "\${workspaceFolder}";
-    }
-    # {
-    #   type = "gdb";
-    #   request = "attach";
-    #   name = "Attach to gdbserver :1234";
-    #   target = "localhost:1234";
-    #   program = pickProgram;
-    #   cwd = "\${workspaceFolder}";
-    # }
+  gdbArgs = [
+    "--interpreter=dap"
+    "--eval-command"
+    "set print pretty on"
   ];
+
+  mkGdbConfigurations =
+    { type, pickProgram }:
+    [
+      {
+        inherit type;
+        request = "launch";
+        name = "Launch";
+        program = pickProgram;
+        args.__raw = ''
+          function()
+            return vim.split(vim.fn.input("Arguments: "), " ", { trimempty = true })
+          end
+        '';
+        cwd = "\${workspaceFolder}";
+        # gdb's equivalent of `stopOnEntry`
+        stopAtBeginningOfMainSubprogram = false;
+      }
+      {
+        inherit type;
+        request = "attach";
+        name = "Attach to process";
+        program = pickProgram;
+        # pick_process uses vim.ui.select, so this is a telescope picker.
+        pid.__raw = ''
+          function()
+            return require("dap.utils").pick_process()
+          end
+        '';
+        cwd = "\${workspaceFolder}";
+      }
+      # {
+      #   inherit type;
+      #   request = "attach";
+      #   name = "Attach to gdbserver :1234";
+      #   target = "localhost:1234";
+      #   program = pickProgram;
+      #   cwd = "\${workspaceFolder}";
+      # }
+    ];
+
+  gdbConfigurations = mkGdbConfigurations {
+    type = "gdb";
+    pickProgram = mkPickProgram [ ];
+  };
+
+  rustConfigurations = mkGdbConfigurations {
+    type = "rust-gdb";
+    # Hide cargo build-script binaries (incl. cross-target dirs).
+    pickProgram = mkPickProgram [
+      "target/*/build"
+      "target/*/*/build"
+    ];
+  };
 
   dap = action: "<cmd>lua require('dap').${action}()<cr>";
 in
@@ -69,18 +106,39 @@ in
     enable = isLinux;
 
     # GDB >= 14 speaks the Debug Adapter Protocol natively.
-    adapters.executables.gdb = lib.mkIf isLinux {
-      command = lib.getExe pkgs.gdb;
-      args = [
-        "--interpreter=dap"
-        "--eval-command"
-        "set print pretty on"
-      ];
+    adapters.executables = lib.mkIf isLinux {
+      # GDB >= 14 speaks the Debug Adapter Protocol natively.
+      gdb = {
+        command = lib.getExe pkgs.gdb;
+        args = gdbArgs;
+      };
+
+      # Like gdb, but loads Rust's std pretty-printers (Vec, String, HashMap,
+      # ...) from the project toolchain's sysroot, as `rust-gdb` does.
+      # A function so the sysroot is resolved at launch, following the
+      # devshell / rust-toolchain.toml.
+      "rust-gdb".__raw = ''
+        function(callback)
+          local args = ${lib.nixvim.toLuaObject gdbArgs}
+          if vim.fn.executable("rustc") == 1 then
+            local res = vim.system({ "rustc", "--print", "sysroot" }, { text = true }):wait()
+            local etc = vim.trim(res.stdout or "") .. "/lib/rustlib/etc"
+            if res.code == 0 and vim.uv.fs_stat(etc) then
+              vim.list_extend(args, {
+                "-iex", "add-auto-load-safe-path " .. etc,
+                "-iex", "dir " .. etc,
+              })
+            end
+          end
+          callback({ type = "executable", command = "${lib.getExe pkgs.gdb}", args = args })
+        end
+      '';
     };
 
     configurations = lib.mkIf isLinux {
       c = gdbConfigurations;
       cpp = gdbConfigurations;
+      rust = rustConfigurations;
     };
   };
 
